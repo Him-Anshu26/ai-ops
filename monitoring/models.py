@@ -157,7 +157,12 @@ class Log(models.Model):
             models.Index(
                     fields=['service', 'created_at'],
                     name='idx_service_created',
-                )
+                ),
+
+            models.Index(
+                fields=['-response_time_ms'],
+                name='idx_log_response_time',
+            )
         ]
 
     def __str__(self):
