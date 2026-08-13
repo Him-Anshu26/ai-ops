@@ -81,7 +81,7 @@ class Service(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.name} ({self.created_by.email})"
+        return self.name
     
 
 
@@ -162,7 +162,9 @@ class Log(models.Model):
             models.Index(
                 fields=['-response_time_ms'],
                 name='idx_log_response_time',
-            )
+            ),
+
+
         ]
 
     def __str__(self):

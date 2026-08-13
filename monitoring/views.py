@@ -100,7 +100,7 @@ class LogViewSet(
     # Query optimization
     queryset = (
         Log.objects
-        .select_related('service', 'service__created_by')
+        .select_related('service')
         .order_by('-created_at')
     )
 
