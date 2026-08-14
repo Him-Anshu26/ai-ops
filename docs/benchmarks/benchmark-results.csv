@@ -1,0 +1,18 @@
+operation,dataset,runs,min_ms,median_ms,average_ms,max_ms,benchmark_phase
+List API,10K,10,82,97,107.6,194,Before
+Detail API,10K,10,81,103,118.4,198,Before
+List API,50K,10,61,72.5,83.7,172,Before
+Detail API,50K,10,59,73,76.1,125,Before
+List API,100K,10,71,78.5,84.7,109,Before
+Detail API,100K,10,45,70.5,78.9,116,Before
+Filter — Status,100K,10,62,73.5,85.4,132,Before
+Filter — Status Code,100K,10,40,49,49.2,57,Before
+Filter — Min/Max Response Time,100K,10,45,49,77.8,154,Before
+Filter — Message Search,100K,10,97,102,106.3,153,Before
+Order — -created_at,100K,10,42,48.5,57.7,154,Before
+Order — -response_time_ms,100K,10,91,95,126.7,202,Before
+Pagination — Page 100 records,100K,10,52,55,56.1,61,Before
+Pagination — Deep Cursor,100K,10,48,59.5,79.7,168,Before
+Admin — Log changelist,100K,10,80.72,112.49,110.45,121.73,Before
+Filter — Message Search,100K,10,75,98.5,99.5,121,After
+Order — -response_time_ms,100K,10,93,102,108.3,150,After
