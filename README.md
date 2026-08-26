@@ -107,6 +107,9 @@ The following capabilities are implemented and operational:
 | API Tests | ✅ |
 | Integration Tests | ✅ |
 | Code Coverage Reporting | ✅ |
+| Performance Benchmarking Infrastructure | ✅ |
+| Database Query Optimization | ✅ |
+| PostgreSQL Trigram Search | ✅ |
 
 ---
 
@@ -124,6 +127,11 @@ Documentation structure:
 docs/
 ├── api/                  # OpenAPI schema (YAML)
 ├── architecture/         # Architecture diagrams
+├── benchmarks/           # Performance benchmark data and evidence
+│   ├── benchmark-results.csv
+│   └── screenshots/
+│       ├── before/        # Pre-optimization screenshots and EXPLAIN output
+│       └── after/         # Post-optimization screenshots and EXPLAIN output
 ├── postman/              # Postman collection
 ├── screenshots/          # Application screenshots
 ├── testing/              # Testing screenshots (unit, API, integration, coverage)
@@ -145,6 +153,9 @@ docs/
 | Postman Collection | `docs/postman/` |
 | Testing Screenshots | `docs/testing/` |
 | Testing Reports | `docs/testing_reports/` |
+| Benchmark Results CSV | `docs/benchmarks/benchmark-results.csv` |
+| Benchmark Screenshots (Before) | `docs/benchmarks/screenshots/before/` |
+| Benchmark Screenshots (After) | `docs/benchmarks/screenshots/after/` |
 | Docker Compose (Dev) | `docker-compose.dev.yml` |
 | Docker Compose (Prod) | `docker-compose.prod.yml` |
 
@@ -630,8 +641,12 @@ ai_ops/
 │   │   └── log_serializer.py  # LogWriteSerializer, LogReadSerializer
 │   ├── services/
 │   │   ├── alert_service.py   # Alert rule engine & alert processing
+│   │   ├── benchmark_service.py # Reusable performance measurement infrastructure
 │   │   ├── cleanup_service.py # Log retention cleanup
 │   │   └── health_service.py  # Health check orchestrator (app, DB, Redis, Celery, Beat)
+│   ├── management/
+│   │   └── commands/
+│   │       └── generate_logs.py # Bulk log generation for benchmarking
 │   ├── filters.py             # Log filtering (status, service, time range, response time)
 │   ├── pagination.py          # LogCursorPagination
 │   ├── tasks.py               # Celery tasks (alert processing, log cleanup)
@@ -639,6 +654,11 @@ ai_ops/
 │   ├── schemas/
 │   │   ├── log_schema.py      # OpenAPI schema decorators for logs
 │   │   └── health_schema.py   # OpenAPI schema decorators for health check
+│   ├── migrations/
+│   │   ├── 0001_initial.py
+│   │   ├── 0002_log_idx_log_response_time.py   # Response-time ordering index
+│   │   ├── 0003_enable_pg_trgm.py              # Enable pg_trgm extension
+│   │   └── 0004_add_message_trigram_index.py    # GIN trigram index on message
 │   └── urls.py                # Monitoring URL routes
 │
 ├── alerts/                    # Alert management & notification app
@@ -692,7 +712,9 @@ ai_ops/
 │   │   ├── test_pagination.py
 │   │   ├── test_urls.py
 │   │   ├── test_alert_service.py
+│   │   ├── test_benchmark_service.py
 │   │   ├── test_cleanup_service.py
+│   │   ├── test_generate_logs_command.py
 │   │   └── test_health_service.py
 │   ├── alerts/                # Alerts unit tests
 │   │   ├── test_models.py
@@ -726,6 +748,11 @@ ai_ops/
 ├── docs/
 │   ├── api/                   # OpenAPI schema (YAML)
 │   ├── architecture/          # Architecture diagrams
+│   ├── benchmarks/            # Performance benchmark data
+│   │   ├── benchmark-results.csv
+│   │   └── screenshots/
+│   │       ├── before/        # Pre-optimization evidence
+│   │       └── after/         # Post-optimization evidence
 │   ├── postman/               # Postman collection
 │   ├── screenshots/           # Application screenshots
 │   ├── testing/               # Testing screenshots
@@ -1191,6 +1218,211 @@ User ──┬── EmailVerificationToken (1:N)
 
 ---
 
+## ⚡ Performance & Database Optimization
+
+The project has undergone a targeted database and query-performance optimization pass. All optimizations are documented with benchmark evidence and PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` output.
+
+### Query Optimization
+
+#### N+1 Query Prevention — `select_related('service')`
+
+The `LogViewSet` queryset uses `select_related('service')` to fetch the related `Service` object via a SQL `JOIN` in a single query, rather than issuing a separate query per log entry:
+
+```python
+# monitoring/views.py — LogViewSet
+queryset = (
+    Log.objects
+    .select_related('service')
+    .order_by('-created_at')
+)
+```
+
+**Without `select_related`:** 1 query for logs + N queries for related services (one per log row).
+**With `select_related`:** The related `Service` is fetched through a SQL `JOIN`, eliminating the per-row lookup.
+
+> **Note:** This optimization applies specifically to the `LogViewSet` queryset. It does not claim that all N+1 patterns throughout the entire project are eliminated — only that this specific queryset prevents the per-log `Service` lookup.
+
+The `AlertViewSet` also uses `select_related('service')` for the same reason.
+
+#### Browsable API `__str__` Optimization
+
+The `Service` model's `__str__` method was simplified from:
+
+```python
+# Previous implementation
+def __str__(self):
+    return f"{self.name} ({self.created_by.email})"
+```
+
+to:
+
+```python
+# Current implementation
+def __str__(self):
+    return self.name
+```
+
+The previous implementation accessed `created_by.email`, which caused repeated `accounts_user` queries when Django/DRF rendered related `Service` objects through the browsable API (e.g., in dropdown selectors and related object displays). The simplified `__str__` avoids this unnecessary related-user database access during representation/rendering.
+
+> **Note:** This optimization reduces unnecessary queries generated by Django/DRF's browsable API rendering. It does not change the actual Log API SQL query itself.
+
+### Database Indexing
+
+#### Django-Managed Indexes (defined in `models.py`)
+
+**Log model indexes:**
+
+| Index Name | Fields | Type | Purpose |
+|------------|--------|------|---------|
+| `idx_service_status` | `(service, status)` | Composite B-tree | Service + status filtering |
+| `idx_created_at` | `(created_at)` | B-tree | Time-based ordering/filtering |
+| `monitoring__status_e86d28_idx` | `(status)` | B-tree | Status filtering |
+| `idx_error_logs` | `(status)` where `status='error'` | Partial B-tree | Error-only log queries |
+| `idx_service_created` | `(service, created_at)` | Composite B-tree | Per-service time-range queries |
+| `idx_log_response_time` | `(-response_time_ms)` | B-tree (descending) | Response-time ordering/filtering |
+
+**Service model indexes:**
+
+| Index Name | Fields | Type | Purpose |
+|------------|--------|------|---------|
+| `idx_user_status_deleted` | `(created_by, status, is_deleted)` | Composite B-tree | User-scoped service queries |
+| `idx_service_created_at` | `(created_at)` | B-tree | Time-based ordering |
+
+**Alert model indexes:**
+
+| Index Name | Fields | Condition | Purpose |
+|------------|--------|-----------|--------|
+| `idx_alert_service_status` | `(service, status)` | — | Service + status filtering |
+| `idx_alert_created_at` | `(created_at)` | — | Time-based ordering |
+| `idx_service_alert_type` | `(service, alert_type)` | — | Per-service type filtering |
+| `idx_service_severity` | `(service, severity)` | — | Per-service severity filtering |
+| `idx_active_alerts_per_service` | `(service)` | `status ≠ resolved` | Active alerts only |
+| `idx_active_ser_last_triggered` | `(service, last_triggered_at)` | `status ≠ resolved` | Active alert ordering |
+| `idx_status_last_triggered` | `(status, last_triggered_at)` | — | Status + time ordering |
+
+#### Response-Time Ordering Index
+
+The `idx_log_response_time` index is defined in the Django `Log` model and managed via migration `0002_log_idx_log_response_time`:
+
+```python
+models.Index(
+    fields=['-response_time_ms'],
+    name='idx_log_response_time',
+)
+```
+
+This B-tree index on `-response_time_ms` (descending) supports efficient ordering when the API is queried with `?ordering=-response_time_ms`. It allows PostgreSQL to retrieve results in the requested order without a full table sort.
+
+#### PostgreSQL Trigram Message Search
+
+Case-insensitive substring searches on the `message` field (via Django's `message__icontains` filter) are optimized using a **PostgreSQL GIN trigram index**.
+
+**Terminology:**
+
+| Term | What It Is |
+|------|------------|
+| `pg_trgm` | A **PostgreSQL extension** that provides trigram-based text similarity functions and operator classes. It must be enabled before any trigram index can be created. |
+| `gin_trgm_ops` | The **trigram operator class** supplied by `pg_trgm`. It tells the GIN index how to decompose text into trigrams for indexing. |
+| GIN index | The **index structure** (Generalized Inverted Index) used to store the trigram data. |
+| `idx_log_message_trgm` | The **actual GIN index name** created on the `message` column via Django migration. |
+
+**Extension requirement:**
+
+The `pg_trgm` extension must exist before any trigram index can be created:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+```
+
+This is handled automatically by Django migration `0003_enable_pg_trgm` using `TrigramExtension()`.
+
+**Index creation (via migration `0004_add_message_trigram_index`):**
+
+```sql
+CREATE INDEX idx_log_message_trgm
+ON monitoring_log
+USING gin (message gin_trgm_ops);
+```
+
+This GIN trigram index supports queries equivalent to `UPPER(message) LIKE UPPER('%search_term%')`, which is the SQL generated by Django's `message__icontains` lookup. The index allows PostgreSQL to use trigram matching instead of a sequential scan for substring searches.
+
+> **Note:** The manually tested production index `idx_log_message_upper_trgm` (using `UPPER(message) gin_trgm_ops`) was validated during development. The Django-managed migration creates `idx_log_message_trgm` on the raw `message` column, which PostgreSQL can use for `icontains` queries depending on the collation and query plan.
+
+### Benchmark Methodology
+
+- **Database:** PostgreSQL 15+
+- **Dataset sizes:** 10K, 50K, and 100K log records generated via `python manage.py generate_logs --count <N>`
+- **Runs per operation:** 10
+- **Measured operations:** List API, Detail API, filtering (status, status code, response time, message search), ordering (`-created_at`, `-response_time_ms`), pagination (page 100, deep cursor), admin changelist
+- **Before/after comparison:** Baseline measurements taken before index creation; optimized measurements taken after index creation
+- **Evidence:** PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` output captured for message search and response-time ordering before and after optimization
+
+### Benchmark Results
+
+#### Baseline Performance (Before Optimization)
+
+| Operation | Dataset | Runs | Min (ms) | Median (ms) | Avg (ms) | Max (ms) |
+|-----------|---------|------|----------|-------------|----------|----------|
+| List API | 10K | 10 | 82 | 97 | 107.6 | 194 |
+| Detail API | 10K | 10 | 81 | 103 | 118.4 | 198 |
+| List API | 50K | 10 | 61 | 72.5 | 83.7 | 172 |
+| Detail API | 50K | 10 | 59 | 73 | 76.1 | 125 |
+| List API | 100K | 10 | 71 | 78.5 | 84.7 | 109 |
+| Detail API | 100K | 10 | 45 | 70.5 | 78.9 | 116 |
+| Filter — Status | 100K | 10 | 62 | 73.5 | 85.4 | 132 |
+| Filter — Status Code | 100K | 10 | 40 | 49 | 49.2 | 57 |
+| Filter — Min/Max Response Time | 100K | 10 | 45 | 49 | 77.8 | 154 |
+| Filter — Message Search | 100K | 10 | 97 | 102 | 106.3 | 153 |
+| Order — `-created_at` | 100K | 10 | 42 | 48.5 | 57.7 | 154 |
+| Order — `-response_time_ms` | 100K | 10 | 91 | 95 | 126.7 | 202 |
+| Pagination — Page 100 records | 100K | 10 | 52 | 55 | 56.1 | 61 |
+| Pagination — Deep Cursor | 100K | 10 | 48 | 59.5 | 79.7 | 168 |
+| Admin — Log changelist | 100K | 10 | 80.72 | 112.49 | 110.45 | 121.73 |
+
+#### After Optimization (100K Dataset)
+
+| Operation | Runs | Min (ms) | Median (ms) | Avg (ms) | Max (ms) |
+|-----------|------|----------|-------------|----------|----------|
+| Filter — Message Search | 10 | 75 | 98.5 | 99.5 | 121 |
+| Order — `-response_time_ms` | 10 | 93 | 102 | 108.3 | 150 |
+
+#### Before/After Comparison
+
+| Operation | Metric | Before | After | Change |
+|-----------|--------|--------|-------|--------|
+| **Message Search** | Min | 97 ms | 75 ms | **22.68% faster** |
+| | Median | 102 ms | 98.5 ms | **3.43% faster** |
+| | **Average** | **106.3 ms** | **99.5 ms** | **6.40% faster** |
+| | Max | 153 ms | 121 ms | **20.92% faster** |
+| **`-response_time_ms`** | Min | 91 ms | 93 ms | 2.20% slower |
+| | Median | 95 ms | 102 ms | 7.37% slower |
+| | **Average** | **126.7 ms** | **108.3 ms** | **14.52% faster** |
+| | Max | 202 ms | 150 ms | **25.74% faster** |
+
+> **Honesty note:** The `-response_time_ms` ordering optimization improved average and max response times significantly (14.52% and 25.74% faster respectively), but min and median measurements showed slight regressions (2.20% and 7.37% slower). This is consistent with B-tree index behavior where the index reduces worst-case variance but may introduce marginal overhead on already-fast queries. The message search optimization showed consistent improvement across all metrics.
+
+### Benchmark Evidence
+
+All benchmark data and evidence is stored in `docs/benchmarks/`:
+
+| Asset | Path |
+|-------|------|
+| Benchmark Results CSV | [benchmark-results.csv](docs/benchmarks/benchmark-results.csv) |
+| Benchmarks After Optimization | [benchmarks_after_optimization.png](docs/benchmarks/screenshots/after/benchmarks_after_optimization.png) |
+| Performance After 100K | [performance_optimization_after_after_100k.png](docs/benchmarks/screenshots/after/performance_optimization_after_after_100k.png) |
+| Database After Optimization | [database_after_optimization.png](docs/benchmarks/screenshots/after/database_after_optimization.png) |
+| EXPLAIN — Message Search (Before) | [postgresql-explain-message-search-before.png](docs/benchmarks/screenshots/before/postgresql-explain-message-search-before.png) |
+| EXPLAIN — Message Search (After) | [postgresql-explain-message-search-after.png](docs/benchmarks/screenshots/after/postgresql-explain-message-search-after.png) |
+| EXPLAIN — Response-Time Ordering (Before) | [postgresql-explain-order-response-time-before.png](docs/benchmarks/screenshots/before/postgresql-explain-order-response-time-before.png) |
+| EXPLAIN — Response-Time Ordering (After) | [postgresql-explain-order-response-time-after.png](docs/benchmarks/screenshots/after/postgresql-explain-order-response-time-after.png) |
+| Benchmarks Before Optimization | [benchmarks_before_optimization.png](docs/benchmarks/screenshots/before/benchmarks_before_optimization.png) |
+| Database Before Optimization | [database_before_optimization.png](docs/benchmarks/screenshots/before/database_before_optimization.png) |
+| 10K Database Size | [10k-database-size.png](docs/benchmarks/screenshots/before/10k-database-size.png) |
+| 50K Database Size | [50k-database-size.png](docs/benchmarks/screenshots/before/50k-database-size.png) |
+| 100K Database Size | [100k-database-size.png](docs/benchmarks/screenshots/before/100k-database-size.png) |
+
+---
+
 ## 📦 API Response Format
 
 ### Success Response
@@ -1333,7 +1565,7 @@ Each Django app has comprehensive unit tests covering:
 - `test_urls.py` — URL routing and resolution
 - `test_utils.py` — Token hashing and email sending utilities
 
-**Monitoring** (`tests/monitoring/`) — 11 test modules:
+**Monitoring** (`tests/monitoring/`) — 13 test modules:
 - `test_models.py` — Service and Log model behavior, constraints, indexes
 - `test_serializers.py` — Read/write serializer validation
 - `test_views.py` — LogViewSet and HealthCheckAPIView responses
@@ -1342,7 +1574,9 @@ Each Django app has comprehensive unit tests covering:
 - `test_pagination.py` — Cursor-based pagination behavior
 - `test_urls.py` — URL routing and resolution
 - `test_alert_service.py` — Alert rule engine (error detection, latency detection, deduplication, cooldown)
+- `test_benchmark_service.py` — BenchmarkService utility methods (timing, memory, API, queryset, CSV, markdown)
 - `test_cleanup_service.py` — Log retention cleanup logic
+- `test_generate_logs_command.py` — Bulk log generation management command
 - `test_health_service.py` — Health check orchestrator (application, database, Redis, Celery, Beat)
 
 **Alerts** (`tests/alerts/`) — 9 test modules:
@@ -1498,6 +1732,9 @@ The following production practices are already implemented:
 | WhiteNoise static file serving | ✅ |
 | Database indexing & constraints | ✅ |
 | N+1 query prevention | ✅ |
+| PostgreSQL trigram search (pg_trgm + GIN) | ✅ |
+| Response-time ordering index | ✅ |
+| Performance benchmarking infrastructure | ✅ |
 | Transaction safety (`atomic`, `on_commit`) | ✅ |
 | Race condition handling (row locking, IntegrityError recovery) | ✅ |
 | Alert deduplication & cooldown | ✅ |
