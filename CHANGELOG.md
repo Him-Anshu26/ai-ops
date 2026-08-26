@@ -5,6 +5,80 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+#### Performance Benchmarking Infrastructure
+- Reusable `BenchmarkService` class (`monitoring/services/benchmark_service.py`) providing standardized methods for measuring API endpoint response times, database query execution times, memory usage, and system resource capture.
+- System info capture: PostgreSQL version, CPU count, total/available memory.
+- Timing utilities: `time_function()`, `time_queryset()`, `time_api_call()` with configurable runs and statistical aggregation (min, median, average, max).
+- Memory profiling via `memory-profiler` integration.
+- CSV export to `docs/benchmarks/benchmark-results.csv` with headers: `operation`, `dataset`, `runs`, `min_ms`, `median_ms`, `average_ms`, `max_ms`, `benchmark_phase`.
+- Markdown report generation to `docs/benchmarks/screenshots/` for human-readable benchmark summaries.
+- `generate_logs` management command (`monitoring/management/commands/generate_logs.py`) for bulk generation of realistic monitoring log data (10K, 50K, 100K records) used in benchmark testing.
+
+#### Database Indexing — Response Time Ordering
+- Added `idx_log_response_time` B-tree index on `Log.response_time_ms` (descending) via Django migration `0002_log_idx_log_response_time`.
+- Supports efficient `ORDER BY response_time_ms DESC` without full-table sorting.
+
+#### Database Indexing — PostgreSQL Trigram Search
+- Enabled `pg_trgm` PostgreSQL extension via Django migration `0003_enable_pg_trgm` using `TrigramExtension()`.
+- Added GIN trigram index `idx_log_message_trgm` on `Log.message` via Django migration `0004_add_message_trigram_index`.
+- Supports efficient case-insensitive substring search (`message__icontains`) by allowing PostgreSQL to use trigram matching instead of sequential scans.
+
+#### Benchmark Evidence
+- `docs/benchmarks/benchmark-results.csv` — Raw benchmark data for 10K, 50K, and 100K datasets across 15 operations (before optimization) and 2 operations (after optimization).
+- `docs/benchmarks/screenshots/before/` — Pre-optimization screenshots including PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` output for message search and response-time ordering.
+- `docs/benchmarks/screenshots/after/` — Post-optimization screenshots including PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` output confirming index usage.
+
+#### Tests
+- `tests/monitoring/test_benchmark_service.py` — Comprehensive unit tests for `BenchmarkService` (system info capture, timing utilities, memory profiling, API/queryset measurement, CSV/markdown generation).
+- `tests/monitoring/test_generate_logs_command.py` — Unit tests for the `generate_logs` management command.
+
+### Changed
+
+#### Query Optimization
+- `Service.__str__()` simplified from `f"{self.name} ({self.created_by.email})"` to `self.name`. The previous implementation accessed `created_by.email`, causing repeated `accounts_user` queries when Django/DRF rendered related `Service` objects in the browsable API (dropdown selectors, related object displays).
+
+#### README Documentation
+- Added "Performance & Database Optimization" section documenting query optimizations, database indexing strategy, benchmark methodology, benchmark results with before/after comparison tables, and benchmark evidence assets.
+- Updated project status table with Performance Benchmarking Infrastructure, Database Query Optimization, and PostgreSQL Trigram Search capabilities.
+- Updated documentation structure to include `docs/benchmarks/` directory.
+- Updated documentation assets table with benchmark CSV and screenshot paths.
+- Updated project structure tree to include `benchmark_service.py`, `generate_logs.py`, monitoring migrations (`0002`–`0004`), `test_benchmark_service.py`, and `test_generate_logs_command.py`.
+- Updated monitoring test module count from 11 to 13.
+- Updated production readiness table with PostgreSQL trigram search, response-time ordering index, and performance benchmarking infrastructure entries.
+
+#### CHANGELOG
+- Added `[Unreleased]` section documenting performance optimization, benchmarking infrastructure, and database indexing work.
+
+### Performance
+
+#### Benchmark Results (100K Dataset — Before/After)
+
+| Operation | Metric | Before | After | Change |
+|-----------|--------|--------|-------|--------|
+| **Message Search** | Average | 106.3 ms | 99.5 ms | **6.40% faster** |
+| | Max | 153 ms | 121 ms | **20.92% faster** |
+| **`-response_time_ms` Ordering** | Average | 126.7 ms | 108.3 ms | **14.52% faster** |
+| | Max | 202 ms | 150 ms | **25.74% faster** |
+
+> **Note:** The `-response_time_ms` ordering optimization improved average and max response times significantly, but min and median measurements showed slight regressions (2.20% and 7.37% slower). This is consistent with B-tree index behavior where the index reduces worst-case variance.
+
+### Dependencies
+
+- Added `psutil==7.2.2` — System resource monitoring for benchmark infrastructure.
+- Added `memory-profiler==0.61.0` — Memory usage profiling for benchmark infrastructure.
+
+### Migrations
+
+- `monitoring/0002_log_idx_log_response_time` — Adds `idx_log_response_time` B-tree index on `Log.response_time_ms` (descending).
+- `monitoring/0003_enable_pg_trgm` — Enables the `pg_trgm` PostgreSQL extension using `TrigramExtension()`.
+- `monitoring/0004_add_message_trigram_index` — Creates `idx_log_message_trgm` GIN trigram index on `Log.message` for efficient `icontains` filtering.
+
+---
+
 ## [2.1.0] — 2026-08-06
 
 ### Added
@@ -440,6 +514,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+[Unreleased]: https://github.com/Him-Anshu26/ai-ops/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/Him-Anshu26/ai-ops/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Him-Anshu26/ai-ops/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Him-Anshu26/ai-ops/compare/v0.2.0...v1.0.0
