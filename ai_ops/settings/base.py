@@ -24,10 +24,14 @@ settings_module = os.environ.get(
     "ai_ops.settings.dev",
 )
 
-if settings_module.endswith(".prod"):
-    environ.Env.read_env(BASE_DIR / ".env.prod")
-else:
-    environ.Env.read_env(BASE_DIR / ".env.dev")
+env_file = (
+    BASE_DIR / ".env.prod"
+    if settings_module.endswith(".prod")
+    else BASE_DIR / ".env.dev"
+)
+
+if env_file.is_file():
+    environ.Env.read_env(env_file)
 
 
 
