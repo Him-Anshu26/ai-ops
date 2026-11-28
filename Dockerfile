@@ -20,8 +20,8 @@
 # producing a significantly smaller image (~150 MB vs ~1 GB for full).
 #
 # Reproducibility: the base image is pinned by digest (multi-arch
-# manifest digest). This guarantees bit-for-bit identical builds
-# regardless of when or where the image is built. To refresh the
+# manifest digest).Pinning the base image by digest ensures that the same base-image
+# content is used across builds, rather than relying on a mutable tag.. To refresh the
 # pin, pull the desired tag locally and inspect its digest:
 #     docker pull python:3.13-slim
 #     docker inspect python:3.13-slim --format '{{index .RepoDigests 0}}'
@@ -66,11 +66,9 @@ ENV PIP_NO_CACHE_DIR=1
 # Gunicorn worker count.
 # The default of 4 follows the (2 × CPU cores) + 1 formula for a
 # typical 2-core host. Override at runtime, e.g.:
-#     docker run -e WEB_CONCURRENCY=8 ...
-#     docker compose up -e WEB_CONCURRENCY=8
-#     kubectl set env deployment/ai-ops WEB_CONCURRENCY=8
+#     docker run -e WEB_CONCURRENCY=4 ...
 # No rebuild required.
-ENV WEB_CONCURRENCY=4
+ENV WEB_CONCURRENCY=2
 
 # Container port Gunicorn binds to.
 # Override at runtime to match the host's published port without
@@ -116,8 +114,6 @@ ENV PORT=8000
 # reclaiming ~30 MB from the image layer.
 # -----------------------------------------------------------------------------
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
 
@@ -147,8 +143,7 @@ WORKDIR /app
 # -----------------------------------------------------------------------------
 COPY requirements.txt .
 
-RUN pip install --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 
 
@@ -214,8 +209,8 @@ RUN DJANGO_SETTINGS_MODULE=ai_ops.settings.prod \
 # -----------------------------------------------------------------------------
 # Non-Root User
 # -----------------------------------------------------------------------------
-# Create a dedicated system user and group with no home directory,
-# no login shell, and no password.
+# Create a dedicated system user and group with a restricted
+# system account and no interactive login shell.
 #
 # Running as root inside a container is a security risk:
 #   - A container escape exploit gains root on the host.
@@ -232,7 +227,9 @@ RUN groupadd --system appgroup \
        --home-dir /home/appuser \
        --gid appgroup \
        appuser \
-    && chown -R appuser:appgroup /app
+    && mkdir -p /app/media \
+    && chmod -R a+rX /app \
+    && chown -R appuser:appgroup /app/media
 
 # Switch to the non-root user for all subsequent instructions and
 # the container's runtime process.
@@ -267,8 +264,8 @@ EXPOSE 8000
 #
 #   --workers ${WEB_CONCURRENCY}
 #       Number of Gunicorn worker processes, read from the
-#       WEB_CONCURRENCY env var (default 4). A common formula is
-#       (2 × CPU cores) + 1 — tune per host without rebuilding.
+#       WEB_CONCURRENCY env var (default 2). Tune according
+#       to available CPU and memory resources.
 #
 #   --timeout 120
 #       Kill and restart a worker if it hasn't responded within
@@ -280,4 +277,4 @@ EXPOSE 8000
 #   --error-logfile -
 #       Write error logs to stderr so Docker's log driver captures them.
 # -----------------------------------------------------------------------------
-CMD ["sh", "-c", "gunicorn ai_ops.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-4} --timeout 120 --access-logfile - --error-logfile -"]
+CMD ["sh", "-c", "gunicorn ai_ops.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} --timeout 120 --access-logfile - --error-logfile -"]
