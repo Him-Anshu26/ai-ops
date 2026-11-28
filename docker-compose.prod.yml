@@ -121,7 +121,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request,sys; r=urllib.request.urlopen('http://localhost:8000/api/v1/health/'); sys.exit(0 if r.status==200 else 1)"
+          "import urllib.request,sys; req=urllib.request.Request('http://localhost:8000/api/v1/health/',headers={'X-Forwarded-Proto':'https'}); r=urllib.request.urlopen(req); sys.exit(0 if r.status==200 else 1)"
         ]
       interval: 30s
       timeout: 10s
@@ -146,7 +146,7 @@ services:
 
     container_name: ai_ops_celery_beat
 
-    command: celery -A ai_ops beat -l info
+    command: celery -A ai_ops beat -l info --schedule=/tmp/celerybeat-schedule
 
     stop_grace_period: 30s
 
