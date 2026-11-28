@@ -22,7 +22,9 @@ venv/
 env/
 
 # Environment Variable Files
-# Secrets must be injected via Docker secrets, env flags, or orchestration.
+# Secrets and environment variables must be supplied at runtime
+# through Docker Compose environment configuration or another
+# secure secret-management mechanism.
 # Never bake .env files into the image.
 .env
 .env.*
