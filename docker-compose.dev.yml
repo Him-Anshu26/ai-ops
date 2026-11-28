@@ -13,16 +13,20 @@
 #
 # Usage
 #
-#   docker compose -f docker-compose.dev.yml up --build
+#   Validate configuration:
+#   docker compose --env-file .env.dev -f docker-compose.dev.yml config --quiet
 #
-#   docker compose -f docker-compose.dev.yml up
+#   Build and start:
+#   docker compose --env-file .env.dev -f docker-compose.dev.yml up --build -d
 #
-#   docker compose -f docker-compose.dev.yml down
+#   View logs:
+#   docker compose --env-file .env.dev -f docker-compose.dev.yml logs -f
 #
-#   docker compose -f docker-compose.dev.yml down -v
+#   Stop containers:
+#   docker compose --env-file .env.dev -f docker-compose.dev.yml down
 #
-# =============================================================================
-
+#   Stop containers and delete volumes:
+#   docker compose --env-file .env.dev -f docker-compose.dev.yml down -v
 
 
 
@@ -37,6 +41,12 @@ x-app: &app
 
   environment:
     DJANGO_SETTINGS_MODULE: ai_ops.settings.dev
+
+    DB_HOST: db
+    DB_PORT: 5432
+
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/0
 
   depends_on:
     db:
@@ -73,7 +83,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-ai_ops}
       POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.dev}
 
     ports:
       - "5432:5432"
