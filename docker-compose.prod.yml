@@ -1,36 +1,23 @@
 # =============================================================================
 # Docker Compose — AI Ops (Django REST Framework)
 # =============================================================================
-# Production-ready Docker Compose configuration.
-#
-# Services:
-#   • Django (Gunicorn)
-#   • PostgreSQL
-#   • Redis
-#   • Celery Worker
-#   • Celery Beat
-#
-# Usage
-#
-#   docker compose up --build
-#   docker compose up -d
-#   docker compose down
-#   docker compose down -v
-#
-# Environment
-#
-# Copy:
-#
-#   .env.example
-#
-# to
-#
-#   .env.prod
-#
-# and update the values before running.
-# =============================================================================
 
-
+# Usage:
+#
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml config --quiet
+#
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
+#
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml down
+#
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml down -v
+#
+# Environment:
+#
+#   Copy .env.example to .env.prod.
+#   Configure all required production values before deployment.
+#
+#   Never commit .env.prod to version control.
 
 
 # Shared Application Configuration
@@ -78,10 +65,8 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-ai_ops}
       POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
 
-    ports:
-      - "5432:5432"
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -104,9 +89,6 @@ services:
     container_name: ai_ops_redis
 
     image: redis:7-alpine
-
-    ports:
-      - "6379:6379"
 
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -131,7 +113,6 @@ services:
       - "8000:8000"
 
     volumes:
-      - static_volume:/app/staticfiles
       - media_volume:/app/media
 
     healthcheck:
@@ -176,8 +157,6 @@ volumes:
 
   postgres_data:
     driver: local
-
-  static_volume:
 
   media_volume:
 
