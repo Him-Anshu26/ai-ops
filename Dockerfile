@@ -20,9 +20,11 @@
 # producing a significantly smaller image (~150 MB vs ~1 GB for full).
 #
 # Reproducibility: the base image is pinned by digest (multi-arch
-# manifest digest).Pinning the base image by digest ensures that the same base-image
-# content is used across builds, rather than relying on a mutable tag.. To refresh the
-# pin, pull the desired tag locally and inspect its digest:
+# manifest digest). Pinning the base image by digest ensures that the
+# same base-image content is used across builds, rather than relying
+# on a mutable tag.
+#
+# To refresh the pin, pull the desired tag locally and inspect its digest:
 #     docker pull python:3.13-slim
 #     docker inspect python:3.13-slim --format '{{index .RepoDigests 0}}'
 # -----------------------------------------------------------------------------
@@ -64,8 +66,10 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PIP_NO_CACHE_DIR=1
 
 # Gunicorn worker count.
-# The default of 4 follows the (2 × CPU cores) + 1 formula for a
-# typical 2-core host. Override at runtime, e.g.:
+# Two workers provide a conservative starting point for the planned
+# resource-constrained OCI instance. Tune after observing CPU and
+# memory usage.
+# Override at runtime if required:
 #     docker run -e WEB_CONCURRENCY=4 ...
 # No rebuild required.
 ENV WEB_CONCURRENCY=2
@@ -76,45 +80,6 @@ ENV WEB_CONCURRENCY=2
 #     docker run -e PORT=8080 -p 8080:8080 ...
 ENV PORT=8000
 
-
-# -----------------------------------------------------------------------------
-# System Dependencies
-# -----------------------------------------------------------------------------
-# Install the minimal set of OS packages required at runtime:
-#
-#   libpq5  — PostgreSQL client library required by psycopg2 at runtime.
-#             Even though psycopg2-binary bundles its own libpq, the
-#             system library ensures compatibility and is required if
-#             you later switch to the non-binary psycopg2 (recommended
-#             for production by the psycopg2 maintainers).
-#
-# NOTE on build dependencies (build-essential, gcc, libpq-dev):
-#   These are only required when compiling C extensions (e.g. the
-#   non-binary psycopg2, or other packages without prebuilt wheels).
-#   Since requirements.txt currently uses psycopg2-binary, no
-#   compilation is needed at build time and they are intentionally
-#   omitted to keep the image slim.
-#
-#   When you switch to non-binary psycopg2 (recommended for production),
-#   add a multi-stage build:
-#       FROM python:3.13-slim AS builder
-#       RUN apt-get install -y build-essential gcc libpq-dev
-#       RUN pip wheel --wheel-dir=/wheels -r requirements.txt
-#       FROM python:3.13-slim
-#       COPY --from=builder /wheels /wheels
-#       RUN pip install --no-index --find-links=/wheels /wheels/*
-#   This keeps the build tools out of the runtime image.
-#
-# NOTE on mime-support:
-#   Removed. Most Django APIs don't depend on it — the package only
-#   provides /etc/mime.types for OS-level MIME type detection, which
-#   Django does not use for static file serving or email handling.
-#
-# The rm -rf /var/lib/apt/lists/* clears the apt package index cache,
-# reclaiming ~30 MB from the image layer.
-# -----------------------------------------------------------------------------
-RUN apt-get update \
-    && rm -rf /var/lib/apt/lists/*
 
 
 # -----------------------------------------------------------------------------
@@ -217,9 +182,9 @@ RUN DJANGO_SETTINGS_MODULE=ai_ops.settings.prod \
 #   - Malicious code can modify system binaries.
 #   - File permission issues when mounting volumes.
 #
-# The `chown` transfers ownership of /app to the new user so the
-# application can read its own source files and write to any
-# runtime directories (e.g., logs, media uploads).
+# Application files remain readable but are not writable by the
+# runtime user. The media directory is explicitly owned by appuser
+# so uploaded files can be written safely.
 # -----------------------------------------------------------------------------
 RUN groupadd --system appgroup \
     && useradd --system \
