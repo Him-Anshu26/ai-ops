@@ -216,30 +216,20 @@ EXPOSE 8000
 # -----------------------------------------------------------------------------
 # Default Command
 # -----------------------------------------------------------------------------
-# Start Gunicorn, the production WSGI server.
+# Start Gunicorn using the dedicated configuration file.
 #
 #   ai_ops.wsgi:application
-#       Points to the WSGI application object defined in ai_ops/wsgi.py.
+#       Django WSGI application entry point.
 #
-#   --bind 0.0.0.0:${PORT}
-#       Listen on all network interfaces inside the container, on the
-#       port defined by the PORT env var (default 8000). Required for
-#       Docker's port forwarding to work. Shell form is used so the
-#       runtime PORT env var is expanded.
+#   --config gunicorn.conf.py
+#       Loads production server settings from the project-root
+#       Gunicorn configuration file.
 #
-#   --workers ${WEB_CONCURRENCY}
-#       Number of Gunicorn worker processes, read from the
-#       WEB_CONCURRENCY env var (default 2). Tune according
-#       to available CPU and memory resources.
-#
-#   --timeout 120
-#       Kill and restart a worker if it hasn't responded within
-#       120 seconds. Prevents hung workers from consuming resources.
-#
-#   --access-logfile -
-#       Write access logs to stdout so Docker's log driver captures them.
-#
-#   --error-logfile -
-#       Write error logs to stderr so Docker's log driver captures them.
+# Gunicorn configuration includes:
+#   - Server binding and port
+#   - Worker process count
+#   - Request and graceful shutdown timeouts
+#   - Keep-alive connections
+#   - Access and error logging
 # -----------------------------------------------------------------------------
-CMD ["sh", "-c", "gunicorn ai_ops.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} --timeout 120 --access-logfile - --error-logfile -"]
+CMD ["gunicorn", "ai_ops.wsgi:application", "--config", "gunicorn.conf.py"]
