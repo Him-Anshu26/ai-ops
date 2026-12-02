@@ -66,7 +66,7 @@ class TestServiceModel:
             created_by=user,
         )
 
-        assert str(service) == f"Monitoring ({user.email})"
+        assert str(service) == "Monitoring"
 
     # ---------------------------------------------------------
     # Slug Generation
