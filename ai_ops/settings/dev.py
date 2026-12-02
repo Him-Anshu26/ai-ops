@@ -1,11 +1,5 @@
 from .base import *
 
-import environ
-
-env = environ.Env()
-
-environ.Env.read_env(BASE_DIR / ".env.dev")
-
 DEBUG = True
 
 
