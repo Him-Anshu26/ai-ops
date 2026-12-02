@@ -27,9 +27,6 @@ x-app: &app
     context: .
     dockerfile: Dockerfile
 
-  env_file:
-    - .env.prod
-
   environment:
     DJANGO_SETTINGS_MODULE: ai_ops.settings.prod
 
@@ -59,9 +56,6 @@ services:
 
     image: postgres:16-alpine
 
-    env_file:
-      - .env.prod
-
     environment:
       POSTGRES_DB: ${DB_NAME:-ai_ops}
       POSTGRES_USER: ${DB_USER:-postgres}
@@ -89,6 +83,11 @@ services:
     container_name: ai_ops_redis
 
     image: redis:7-alpine
+
+    command: redis-server --appendonly yes
+
+    volumes:
+      - redis_data:/data
 
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -159,6 +158,8 @@ volumes:
     driver: local
 
   media_volume:
+
+  redis_data:
 
 
 # Networks
