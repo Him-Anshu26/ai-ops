@@ -240,11 +240,13 @@ refresh_token_schema = extend_schema(
 )
 
 
+
 # LOGOUT
 logout_schema = extend_schema(
     tags=["Authentication"],
     summary="Logout user",
     description="Invalidate the current session.",
+    request=None,
     responses={
         200: MessageResponseSerializer,
     },
@@ -259,6 +261,7 @@ logout_schema = extend_schema(
         ),
     ],
 )
+
 
 
 # PASSWORD RESET REQUEST
