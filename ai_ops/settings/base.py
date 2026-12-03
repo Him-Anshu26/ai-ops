@@ -290,6 +290,11 @@ SPECTACULAR_SETTINGS = {
 
     'SERVE_INCLUDE_SCHEMA': False,
 
+    'ENUM_NAME_OVERRIDES': {
+        'AlertStatusEnum': 'alerts.models.AlertStatus',
+        'LogStatusEnum': 'monitoring.models.LogStatus',
+    },
+
 
     'TAGS': [
         {
