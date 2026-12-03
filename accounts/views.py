@@ -9,6 +9,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
 from django.shortcuts import render
 
+from drf_spectacular.utils import OpenApiExample, extend_schema
+
 import logging
 
 
@@ -46,6 +48,7 @@ from accounts.throttling import (
 
 
 from accounts.schemas.auth_schema import (
+    MessageResponseSerializer,
     register_schema,
     login_schema,
     google_login_schema,
@@ -344,6 +347,7 @@ class RefreshTokenAPIView(APIView):
 
 
 
+
 # LOGOUT API
 class LogoutAPIView(APIView):
 
@@ -353,13 +357,14 @@ class LogoutAPIView(APIView):
     @logout_schema
     def post(self, request):
 
-        # request.auth contains decoded JWT payload
+        # request.auth contains the decoded JWT payload
         #
         # Example:
         # {
         #     "user_id": 1,
         #     "session_id": "abc123"
         # }
+
         session_id = request.auth.get("session_id")
 
         # Ensure session exists inside token payload
@@ -374,13 +379,13 @@ class LogoutAPIView(APIView):
         # Mark session inactive in DB
         logout_user(session_id)
 
-        # User is now logged out
         return Response(
             {
                 "message": "Logged out successfully."
             },
             status=status.HTTP_200_OK,
         )
+
 
 
 
@@ -530,7 +535,7 @@ class GoogleLoginAPIView(APIView):
         )
 
 
-
+@extend_schema(exclude=True)
 class GoogleLoginTestAPIView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
