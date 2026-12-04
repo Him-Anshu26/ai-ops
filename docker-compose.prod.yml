@@ -46,9 +46,6 @@ x-app: &app
 
   init: true
 
-
-
-
 # Services
 
 services:
@@ -64,7 +61,6 @@ services:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
 
-
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -79,7 +75,6 @@ services:
       - ai_ops_network
 
     restart: unless-stopped
-
 
   # Redis
   redis:
@@ -104,15 +99,14 @@ services:
 
     restart: unless-stopped
 
-
   # Django (Gunicorn)
   web:
     <<: *app
 
     container_name: ai_ops_web
 
-    ports:
-      - "8000:8000"
+    # Django is accessible only through the internal Docker network.
+    # Caddy handles public traffic.
 
     volumes:
       - media_volume:/app/media
@@ -130,6 +124,32 @@ services:
       retries: 3
       start_period: 30s
 
+  # Caddy Reverse Proxy
+  caddy:
+    container_name: ai_ops_caddy
+
+    image: caddy:2-alpine
+
+    ports:
+      - "80:80"
+      - "443:443"
+
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+    depends_on:
+      web:
+        condition: service_healthy
+
+    networks:
+      - ai_ops_network
+
+    restart: unless-stopped
 
   # Celery Worker
   celery:
@@ -152,8 +172,6 @@ services:
 
     stop_grace_period: 30s
 
-
-
 # Volumes
 volumes:
 
@@ -164,6 +182,9 @@ volumes:
 
   redis_data:
 
+  caddy_data:
+
+  caddy_config:
 
 # Networks
 networks:
