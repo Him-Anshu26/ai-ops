@@ -49,6 +49,7 @@ class HealthCheckAPIView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = []
 
     @health_check_schema
     def get(self, request):
