@@ -53,3 +53,9 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+
+# OCI SSH credentials - never commit private keys
+/oci-keys/
+/ssh-key-2026-12-06.key
+/ssh-key-2026-12-06.pub
