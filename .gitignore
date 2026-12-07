@@ -63,7 +63,7 @@ build/
 
 
 # ==========================================
-# OCI deployment configuration
+# OCI deployment configuration files
 # ==========================================
 
 /oci-deployment/
