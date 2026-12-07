@@ -59,3 +59,15 @@ build/
 /oci-keys/
 /ssh-key-2026-12-06.key
 /ssh-key-2026-12-06.key.pub
+
+
+
+# ==========================================
+# OCI deployment configuration
+# ==========================================
+
+/oci-deployment/
+*.downloadVariables.json
+*.tfstate
+*.tfstate.*
+.terraform/
