@@ -16,6 +16,13 @@ class LogWriteSerializer(serializers.ModelSerializer):
         }
 
 
+    def validate_service(self, value):
+        request = self.context.get('request')
+        if request is not None and value.created_by_id != request.user.pk:
+            raise serializers.ValidationError("Invalid service.")
+        return value
+
+
     # Field-level validation
     def validate_response_time_ms(self, value):
         if value is not None and value < 0:
