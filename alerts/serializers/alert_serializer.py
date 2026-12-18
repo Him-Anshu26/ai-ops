@@ -58,6 +58,12 @@ class AlertWriteSerializer(serializers.ModelSerializer):
             }
         }
 
+    def validate_service(self, value):
+        request = self.context.get('request')
+        if request is not None and value.created_by_id != request.user.pk:
+            raise serializers.ValidationError("Invalid service.")
+        return value
+
     def validate_severity(self, value):
         """
         Validate alert severity.
