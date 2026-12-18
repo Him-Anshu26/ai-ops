@@ -136,6 +136,10 @@ class LogViewSet(
 
     def get_queryset(self):
         queryset = super().get_queryset()
+
+        if self.request.user.is_superuser:
+            return queryset
+
         return queryset.filter(service__created_by=self.request.user)
 
     def perform_create(self, serializer):
