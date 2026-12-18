@@ -135,24 +135,8 @@ class LogViewSet(
         return LogReadSerializer
 
     def get_queryset(self):
-        """
-        Future-safe queryset hook.
-
-        Add:
-        - user scoping
-        - tenant filtering
-        - RBAC
-        - soft delete filtering
-
-        later here.
-        """
-
         queryset = super().get_queryset()
-
-        # Optional future filtering examples:
-        # queryset = queryset.filter(service__owner=self.request.user)
-
-        return queryset
+        return queryset.filter(service__created_by=self.request.user)
 
     def perform_create(self, serializer):
         """
