@@ -137,6 +137,7 @@ class AlertViewSet(
         """
 
         queryset = super().get_queryset()
+        queryset = queryset.filter(service__created_by=self.request.user)
 
         # Default dashboard behavior:
         # show unresolved alerts unless status filter is explicitly provided
