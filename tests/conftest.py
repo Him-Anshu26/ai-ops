@@ -1,3 +1,4 @@
+
 import pytest
 
 from django.test import Client
@@ -22,18 +23,18 @@ def another_user(db):
 
 
 @pytest.fixture
-def service(db):
-    return ServiceFactory()
+def service(db, user):
+    return ServiceFactory(created_by=user)
 
 
 @pytest.fixture
-def log(db):
-    return LogFactory()
+def log(db, service):
+    return LogFactory(service=service)
 
 
 @pytest.fixture
-def alert(db):
-    return AlertFactory()
+def alert(db, service, log):
+    return AlertFactory(service=service, log=log)
 
 
 @pytest.fixture
