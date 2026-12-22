@@ -124,29 +124,29 @@ class AlertViewSet(
 
     def get_queryset(self):
         """
-        Production-ready queryset hook.
+        Return alerts according to ownership and action-specific filtering.
 
-        Current behavior:
-        - return only open/unresolved alerts by default
-
-        Future use cases:
-        - RBAC filtering
-        - tenant scoping
-        - organization isolation
-        - soft delete filtering
+        Behavior:
+        - Normal users can access alerts belonging to their services.
+        - Superusers can access alerts belonging to all users.
+        - The list action returns unresolved alerts by default.
+        - An explicitly supplied status filter overrides the default.
+        - Retrieve and resolve actions can access resolved alerts.
         """
 
         queryset = super().get_queryset()
-        
-        if self.request.user.is_superuser:
-            return queryset
-        
-        return queryset.filter(service__created_by=self.request.user)
 
-        # Default dashboard behavior:
-        # show unresolved alerts unless status filter is explicitly provided
-        if not self.request.query_params.get('status'):
+        # Apply ownership restrictions to non-superusers.
+        if not self.request.user.is_superuser:
+            queryset = queryset.filter(
+                service__created_by=self.request.user
+            )
 
+        # Apply the default unresolved-alert filter only to list requests.
+        if (
+            self.action == 'list'
+            and not self.request.query_params.get('status')
+        ):
             queryset = queryset.filter(
                 status__in=[
                     AlertStatus.OPEN,
