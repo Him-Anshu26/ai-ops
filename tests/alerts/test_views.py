@@ -295,16 +295,26 @@ class TestAlertViewSetInternal:
     def test_queryset_exists(self):
         assert AlertViewSet.queryset is not None
 
-    def test_queryset_default_ordering(self, service):
+    
+    def test_queryset_default_ordering(self, service, user):
         AlertFactory(service=service, message="old")
         second = AlertFactory(service=service, message="new")
 
         view = AlertViewSet()
-        view.request = type("Request", (), {"query_params": {}})()
+        view.request = type(
+            "Request",
+            (),
+            {
+                "user": user,
+                "query_params": {},
+            },
+        )()
+        view.action = "list"
+
         queryset = list(view.get_queryset())
 
-        # Since ordering is -last_triggered_at, the newer one should be first.
         assert queryset[0].id == second.id
+
 
     def test_http_methods_are_restricted(self):
         assert AlertViewSet.http_method_names == ["get", "post"]
