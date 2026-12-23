@@ -1,4 +1,6 @@
+
 import pytest
+from types import SimpleNamespace
 
 from monitoring.models import Log, LogStatus
 from monitoring.serializers.log_serializer import (
@@ -6,7 +8,7 @@ from monitoring.serializers.log_serializer import (
     LogWriteSerializer,
 )
 
-from tests.factories import LogFactory
+from tests.factories import LogFactory, ServiceFactory, UserFactory
 
 
 @pytest.mark.django_db
@@ -26,7 +28,14 @@ class TestLogWriteSerializer:
     # Valid Payloads
     # ---------------------------------------------------------
 
-    def test_valid_success_log(self, service):
+    @pytest.fixture
+    def request_context(self, user):
+        request = SimpleNamespace(
+            user=user,
+        )
+        return {"request": request}
+
+    def test_valid_success_log(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
@@ -34,12 +43,13 @@ class TestLogWriteSerializer:
                 "status_code": 200,
                 "response_time_ms": 125,
                 "message": "Everything works",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_valid_warning_log(self, service):
+    def test_valid_warning_log(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
@@ -47,12 +57,13 @@ class TestLogWriteSerializer:
                 "status_code": 429,
                 "response_time_ms": 900,
                 "message": "Slow response",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_valid_error_log(self, service):
+    def test_valid_error_log(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
@@ -60,36 +71,39 @@ class TestLogWriteSerializer:
                 "status_code": 500,
                 "response_time_ms": 2500,
                 "message": "Internal server error",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_valid_without_status_code(self, service):
+    def test_valid_without_status_code(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "response_time_ms": 120,
                 "message": "No status code",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_valid_without_response_time(self, service):
+    def test_valid_without_response_time(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 200,
                 "message": "No response time",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_valid_with_zero_response_time(self, service):
+    def test_valid_with_zero_response_time(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
@@ -97,7 +111,8 @@ class TestLogWriteSerializer:
                 "status_code": 200,
                 "response_time_ms": 0,
                 "message": "Instant response",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -106,7 +121,7 @@ class TestLogWriteSerializer:
     # Save()
     # ---------------------------------------------------------
 
-    def test_serializer_creates_log(self, service):
+    def test_serializer_creates_log(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
@@ -114,7 +129,8 @@ class TestLogWriteSerializer:
                 "status_code": 200,
                 "response_time_ms": 300,
                 "message": "Created",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -132,25 +148,27 @@ class TestLogWriteSerializer:
     # response_time_ms Validation
     # ---------------------------------------------------------
 
-    def test_negative_response_time_fails(self, service):
+    def test_negative_response_time_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "response_time_ms": -10,
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
         assert "response_time_ms" in serializer.errors
 
-    def test_none_response_time_is_valid(self, service):
+    def test_none_response_time_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "response_time_ms": None,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -159,47 +177,51 @@ class TestLogWriteSerializer:
     # status_code Validation
     # ---------------------------------------------------------
 
-    def test_status_code_100_is_valid(self, service):
+    def test_status_code_100_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 100,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_status_code_599_is_valid(self, service):
+    def test_status_code_599_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 599,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_status_code_below_100_fails(self, service):
+    def test_status_code_below_100_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 99,
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
         assert "status_code" in serializer.errors
 
-    def test_status_code_above_599_fails(self, service):
+    def test_status_code_above_599_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 600,
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -209,97 +231,105 @@ class TestLogWriteSerializer:
     # Object Validation
     # ---------------------------------------------------------
 
-    def test_missing_status_fails(self, service):
+    def test_missing_status_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "message": "Missing status",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
         assert "non_field_errors" in serializer.errors
 
-    def test_invalid_status_fails(self, service):
+    def test_invalid_status_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": "invalid",
                 "message": "Wrong status",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
         assert "status" in serializer.errors
 
-    def test_error_status_with_399_status_code_fails(self, service):
+    def test_error_status_with_399_status_code_fails(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.ERROR,
                 "status_code": 399,
                 "message": "Should fail",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
         assert "non_field_errors" in serializer.errors
 
-    def test_error_status_with_400_status_code_is_valid(self, service):
+    def test_error_status_with_400_status_code_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.ERROR,
                 "status_code": 400,
                 "message": "Client error",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_error_status_with_500_status_code_is_valid(self, service):
+    def test_error_status_with_500_status_code_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.ERROR,
                 "status_code": 500,
                 "message": "Server error",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_error_status_without_status_code_is_valid(self, service):
+    def test_error_status_without_status_code_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.ERROR,
                 "message": "No status code",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_success_status_with_200_status_code_is_valid(self, service):
+    def test_success_status_with_200_status_code_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "status_code": 200,
                 "message": "OK",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_warning_status_with_300_status_code_is_valid(self, service):
+    def test_warning_status_with_300_status_code_is_valid(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.WARNING,
                 "status_code": 302,
                 "message": "Redirect",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -308,48 +338,52 @@ class TestLogWriteSerializer:
     # Message Fallback Behaviour
     # ---------------------------------------------------------
 
-    def test_message_is_preserved_when_given(self, service):
+    def test_message_is_preserved_when_given(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "message": "Custom message",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["message"] == "Custom message"
 
-    def test_message_fallback_when_blank(self, service):
+    def test_message_fallback_when_blank(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
                 "message": "",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["message"] == "success log"
 
-    def test_message_fallback_when_none(self, service):
+    def test_message_fallback_when_none(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.WARNING,
                 "message": None,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["message"] == "warning log"
 
-    def test_message_fallback_when_missing(self, service):
+    def test_message_fallback_when_missing(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.ERROR,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -359,12 +393,13 @@ class TestLogWriteSerializer:
     # Save() With Fallback Message
     # ---------------------------------------------------------
 
-    def test_save_uses_generated_fallback_message(self, service):
+    def test_save_uses_generated_fallback_message(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.SUCCESS,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -373,13 +408,14 @@ class TestLogWriteSerializer:
 
         assert log.message == "success log"
 
-    def test_save_with_none_message_generates_fallback(self, service):
+    def test_save_with_none_message_generates_fallback(self, service, request_context):
         serializer = LogWriteSerializer(
             data={
                 "service": service.id,
                 "status": LogStatus.WARNING,
                 "message": None,
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
