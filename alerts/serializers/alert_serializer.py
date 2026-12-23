@@ -61,11 +61,19 @@ class AlertWriteSerializer(serializers.ModelSerializer):
     def validate_service(self, value):
         request = self.context.get('request')
 
-        if (
-            request is not None
-            and not request.user.is_superuser
-            and value.created_by_id != request.user.pk
-        ):
+        # Reject serializer usage without request context.
+        if request is None or not request.user.is_authenticated:
+            raise serializers.ValidationError(
+                "Authenticated request context is required."
+            )
+
+        # Superusers can access services belonging to any user.
+        if request.user.is_superuser:
+            return value
+
+        # Normal users and staff non-superusers
+        # can only use their own services.
+        if value.created_by_id != request.user.pk:
             raise serializers.ValidationError("Invalid service.")
 
         return value
