@@ -702,6 +702,35 @@ class TestGoogleGetOrCreateUser:
         assert user.is_verified
         assert SocialAccount.objects.filter(user=user, provider="google").exists()
 
+    def test_new_google_user_has_unusable_password(self):
+        user = self.service.get_or_create_user(self.google_data)
+
+        assert user.has_usable_password() is False
+
+    def test_existing_google_user_rejects_different_subject(self):
+        user = UserFactory(
+            email="user@example.com",
+            auth_provider="google",
+            provider_id="google-existing-123",
+            is_verified=True,
+        )
+
+        self.google_data["sub"] = "google-different-456"
+
+        with pytest.raises(
+            ValueError,
+            match="Google account identity mismatch",
+        ):
+            self.service.get_or_create_user(self.google_data)
+
+        user.refresh_from_db()
+
+        assert user.provider_id == "google-existing-123"
+        assert not SocialAccount.objects.filter(
+            user=user,
+            provider="google",
+        ).exists()
+
     def test_existing_local_user_is_updated(self):
         user = UserFactory(
             email="user@example.com",
