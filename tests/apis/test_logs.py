@@ -5,10 +5,17 @@ API integration tests for monitoring logs endpoints.
 import pytest
 from unittest.mock import patch
 from django.urls import reverse
+
+
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from monitoring.models import Log, LogStatus
-from tests.factories import LogFactory
+from tests.factories import (
+    UserFactory,
+    ServiceFactory,
+    LogFactory,
+)
 
 
 # ---------------------------------------------------------
@@ -171,3 +178,160 @@ class TestBlockedMethodsAPI:
         response = client_method(url, {}, format="json")
         
         assert response.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+
+
+
+# ---------------------------------------------------------
+# Ownership and Access Control
+# ---------------------------------------------------------
+
+@pytest.mark.django_db
+class TestLogOwnershipAPI:
+
+    def get_authenticated_client(self, user):
+        """Return an API client authenticated as the supplied user."""
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_user_cannot_list_another_users_logs(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_log = LogFactory(service=another_service)
+
+        own_service = ServiceFactory(created_by=user)
+        own_log = LogFactory(service=own_service)
+
+        client = self.get_authenticated_client(user)
+        response = client.get(reverse("logs-list"))
+
+        assert response.status_code == status.HTTP_200_OK
+
+        returned_ids = [
+            item["id"] for item in response.data["results"]
+        ]
+
+        assert own_log.id in returned_ids
+        assert another_log.id not in returned_ids
+
+    def test_user_cannot_retrieve_another_users_log(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_log = LogFactory(service=another_service)
+
+        client = self.get_authenticated_client(user)
+        url = reverse("logs-detail", kwargs={"pk": another_log.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_staff_non_superuser_cannot_retrieve_another_users_log(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_log = LogFactory(service=another_service)
+
+        client = self.get_authenticated_client(staff_user)
+        url = reverse("logs-detail", kwargs={"pk": another_log.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_superuser_can_retrieve_another_users_log(self):
+        superuser = UserFactory(
+            is_staff=True,
+            is_superuser=True,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_log = LogFactory(service=another_service)
+
+        client = self.get_authenticated_client(superuser)
+        url = reverse("logs-detail", kwargs={"pk": another_log.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["id"] == another_log.id
+
+    def test_user_cannot_create_log_for_another_users_service(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(user)
+        response = client.post(
+            reverse("logs-list"),
+            {
+                "service": another_service.id,
+                "status": "success",
+                "status_code": 200,
+                "response_time_ms": 150,
+                "message": "Unauthorized log",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "service" in response.data
+        assert not Log.objects.filter(service=another_service).exists()
+
+    def test_staff_non_superuser_cannot_create_log_for_another_users_service(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(staff_user)
+        response = client.post(
+            reverse("logs-list"),
+            {
+                "service": another_service.id,
+                "status": "success",
+                "status_code": 200,
+                "response_time_ms": 150,
+                "message": "Unauthorized staff log",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "service" in response.data
+        assert not Log.objects.filter(service=another_service).exists()
+
+    @patch("monitoring.views.process_log_for_alerts_task.delay")
+    def test_superuser_can_create_log_for_another_users_service(
+        self,
+        mock_task,
+    ):
+        superuser = UserFactory(
+            is_staff=True,
+            is_superuser=True,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(superuser)
+        response = client.post(
+            reverse("logs-list"),
+            {
+                "service": another_service.id,
+                "status": "success",
+                "status_code": 200,
+                "response_time_ms": 150,
+                "message": "Authorized superuser log",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert Log.objects.filter(
+            service=another_service,
+            message="Authorized superuser log",
+        ).exists()
