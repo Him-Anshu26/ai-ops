@@ -425,6 +425,150 @@ class TestLogWriteSerializer:
         assert log.message == "warning log"
 
 
+
+@pytest.mark.django_db
+class TestLogWriteSerializerOwnership:
+    """
+    Tests ownership enforcement in LogWriteSerializer.
+
+    Covers:
+    - Owner accessing their own service
+    - Normal user accessing another user's service
+    - Staff non-superuser accessing another user's service
+    - Superuser accessing another user's service
+    - Missing request context
+    - Unauthenticated request context
+    """
+
+    def test_owner_can_use_own_service(self):
+        user = UserFactory()
+        service = ServiceFactory(created_by=user)
+
+        request = SimpleNamespace(user=user)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Owner service access",
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["service"] == service
+
+    def test_normal_user_cannot_use_another_users_service(self):
+        user = UserFactory()
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=user)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert "Invalid service." in str(serializer.errors["service"])
+
+    def test_staff_non_superuser_cannot_use_another_users_service(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=staff_user)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Staff foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert "Invalid service." in str(serializer.errors["service"])
+
+    def test_superuser_can_use_another_users_service(self):
+        superuser = UserFactory(is_superuser=True)
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=superuser)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Superuser foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["service"] == foreign_service
+
+    def test_missing_request_context_is_rejected(self):
+        user = UserFactory()
+        service = ServiceFactory(created_by=user)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Missing request context",
+            },
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert (
+            "Authenticated request context is required."
+            in str(serializer.errors["service"])
+        )
+
+    def test_unauthenticated_request_context_is_rejected(self):
+        user = SimpleNamespace(
+            is_authenticated=False,
+            is_superuser=False,
+        )
+
+        request = SimpleNamespace(user=user)
+
+        service_owner = UserFactory()
+        service = ServiceFactory(created_by=service_owner)
+
+        serializer = LogWriteSerializer(
+            data={
+                "service": service.id,
+                "status": LogStatus.SUCCESS,
+                "message": "Unauthenticated request",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert (
+            "Authenticated request context is required."
+            in str(serializer.errors["service"])
+        )
+
 @pytest.mark.django_db
 class TestLogReadSerializer:
     """
