@@ -1,4 +1,6 @@
+
 import pytest
+from types import SimpleNamespace
 from rest_framework.exceptions import ErrorDetail
 
 from alerts.models import (
@@ -13,7 +15,7 @@ from alerts.serializers.alert_serializer import (
     AlertResolveSerializer,
 )
 
-from tests.factories import AlertFactory
+from tests.factories import AlertFactory, ServiceFactory, UserFactory
 
 
 @pytest.mark.django_db
@@ -23,7 +25,12 @@ class TestAlertWriteSerializer:
     # Valid Data
     # ---------------------------------------------------------
 
-    def test_valid_alert_creation(self, service):
+    @pytest.fixture
+    def request_context(self, user):
+        request = SimpleNamespace(user=user)
+        return {"request": request}
+
+    def test_valid_alert_creation(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
@@ -32,7 +39,8 @@ class TestAlertWriteSerializer:
                 "severity": AlertSeverity.HIGH,
                 "status": AlertStatus.OPEN,
                 "message": "Server error",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
@@ -42,7 +50,7 @@ class TestAlertWriteSerializer:
     # Severity Validation
     # ---------------------------------------------------------
 
-    def test_invalid_severity_fails(self, service):
+    def test_invalid_severity_fails(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
@@ -50,7 +58,8 @@ class TestAlertWriteSerializer:
                 "alert_key": "error:500",
                 "severity": "invalid",
                 "status": AlertStatus.OPEN,
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -64,14 +73,15 @@ class TestAlertWriteSerializer:
     # Status Validation
     # ---------------------------------------------------------
 
-    def test_invalid_status_fails(self, service):
+    def test_invalid_status_fails(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": AlertType.ERROR,
                 "alert_key": "error:500",
                 "status": "invalid",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -85,13 +95,14 @@ class TestAlertWriteSerializer:
     # Alert Type Validation
     # ---------------------------------------------------------
 
-    def test_invalid_alert_type_fails(self, service):
+    def test_invalid_alert_type_fails(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": "invalid",
                 "alert_key": "error:500",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -105,26 +116,28 @@ class TestAlertWriteSerializer:
     # Alert Key Validation
     # ---------------------------------------------------------
 
-    def test_alert_key_is_trimmed(self, service):
+    def test_alert_key_is_trimmed(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": AlertType.ERROR,
                 "alert_key": "  error:500  ",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["alert_key"] == "error:500"
 
 
-    def test_empty_alert_key_fails(self, service):
+    def test_empty_alert_key_fails(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": AlertType.ERROR,
                 "alert_key": "",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -134,13 +147,14 @@ class TestAlertWriteSerializer:
         )
 
 
-    def test_invalid_alert_key_format_fails(self, service):
+    def test_invalid_alert_key_format_fails(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": AlertType.ERROR,
                 "alert_key": "server-error",
-            }
+            },
+            context=request_context,
         )
 
         assert not serializer.is_valid()
@@ -154,18 +168,180 @@ class TestAlertWriteSerializer:
     # Optional Message
     # ---------------------------------------------------------
 
-    def test_message_can_be_blank(self, service):
+    def test_message_can_be_blank(self, service, request_context):
         serializer = AlertWriteSerializer(
             data={
                 "service": service.id,
                 "alert_type": AlertType.ERROR,
                 "alert_key": "error:500",
                 "message": "",
-            }
+            },
+            context=request_context,
         )
 
         assert serializer.is_valid(), serializer.errors
 
+
+@pytest.mark.django_db
+class TestAlertWriteSerializerOwnership:
+    """
+    Tests ownership enforcement in AlertWriteSerializer.
+
+    Covers:
+    - Owner accessing their own service
+    - Normal user accessing another user's service
+    - Staff non-superuser accessing another user's service
+    - Superuser accessing another user's service
+    - Missing request context
+    - Unauthenticated request context
+    """
+
+    def test_owner_can_use_own_service(self):
+        user = UserFactory()
+        service = ServiceFactory(created_by=user)
+
+        request = SimpleNamespace(user=user)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Owner service access",
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["service"] == service
+
+    def test_normal_user_cannot_use_another_users_service(self):
+        user = UserFactory()
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=user)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert "Invalid service." in str(serializer.errors["service"])
+
+    def test_staff_non_superuser_cannot_use_another_users_service(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=staff_user)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Staff foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert "Invalid service." in str(serializer.errors["service"])
+
+    def test_superuser_can_use_another_users_service(self):
+        superuser = UserFactory(is_superuser=True)
+        another_user = UserFactory()
+
+        foreign_service = ServiceFactory(created_by=another_user)
+
+        request = SimpleNamespace(user=superuser)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": foreign_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Superuser foreign service access",
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["service"] == foreign_service
+
+    def test_missing_request_context_is_rejected(self):
+        user = UserFactory()
+        service = ServiceFactory(created_by=user)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Missing request context",
+            },
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert (
+            "Authenticated request context is required."
+            in str(serializer.errors["service"])
+        )
+
+    def test_unauthenticated_request_context_is_rejected(self):
+        user = SimpleNamespace(
+            is_authenticated=False,
+            is_superuser=False,
+        )
+
+        request = SimpleNamespace(user=user)
+
+        service_owner = UserFactory()
+        service = ServiceFactory(created_by=service_owner)
+
+        serializer = AlertWriteSerializer(
+            data={
+                "service": service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:500",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Unauthenticated request",
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "service" in serializer.errors
+        assert (
+            "Authenticated request context is required."
+            in str(serializer.errors["service"])
+        )
 
 
 @pytest.mark.django_db
