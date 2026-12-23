@@ -4,10 +4,17 @@ API integration tests for alerts endpoints.
 
 import pytest
 from django.urls import reverse
+
+
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from alerts.models import Alert, AlertStatus, AlertSeverity, AlertType
-from tests.factories import AlertFactory
+from tests.factories import (
+    UserFactory,
+    ServiceFactory,
+    AlertFactory,
+)
 
 
 # ---------------------------------------------------------
@@ -229,3 +236,192 @@ class TestBlockedMethodsAPI:
         response = client_method(url, {}, format="json")
         
         assert response.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+
+
+
+
+# ---------------------------------------------------------
+# Ownership and Access Control
+# ---------------------------------------------------------
+
+@pytest.mark.django_db
+class TestAlertOwnershipAPI:
+
+    def get_authenticated_client(self, user):
+        """Return an API client authenticated as the supplied user."""
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_user_cannot_list_another_users_alerts(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_alert = AlertFactory(service=another_service)
+
+        own_service = ServiceFactory(created_by=user)
+        own_alert = AlertFactory(service=own_service)
+
+        client = self.get_authenticated_client(user)
+        response = client.get(reverse("alerts-list"))
+
+        assert response.status_code == status.HTTP_200_OK
+
+        returned_ids = [
+            item["id"] for item in response.data["results"]
+        ]
+
+        assert own_alert.id in returned_ids
+        assert another_alert.id not in returned_ids
+
+    def test_user_cannot_retrieve_another_users_alert(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_alert = AlertFactory(service=another_service)
+
+        client = self.get_authenticated_client(user)
+        url = reverse("alerts-detail", kwargs={"pk": another_alert.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_staff_non_superuser_cannot_retrieve_another_users_alert(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_alert = AlertFactory(service=another_service)
+
+        client = self.get_authenticated_client(staff_user)
+        url = reverse("alerts-detail", kwargs={"pk": another_alert.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_superuser_can_retrieve_another_users_alert(self):
+        superuser = UserFactory(
+            is_staff=True,
+            is_superuser=True,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_alert = AlertFactory(service=another_service)
+
+        client = self.get_authenticated_client(superuser)
+        url = reverse("alerts-detail", kwargs={"pk": another_alert.id})
+
+        response = client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["id"] == another_alert.id
+
+    def test_user_cannot_create_alert_for_another_users_service(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(user)
+        response = client.post(
+            reverse("alerts-list"),
+            {
+                "service": another_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:ownership-test",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Unauthorized alert",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "service" in response.data
+        assert not Alert.objects.filter(
+            service=another_service,
+            alert_key="error:ownership-test",
+        ).exists()
+
+    def test_staff_non_superuser_cannot_create_alert_for_another_users_service(self):
+        staff_user = UserFactory(
+            is_staff=True,
+            is_superuser=False,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(staff_user)
+        response = client.post(
+            reverse("alerts-list"),
+            {
+                "service": another_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:staff-ownership-test",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Unauthorized staff alert",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "service" in response.data
+        assert not Alert.objects.filter(
+            service=another_service,
+            alert_key="error:staff-ownership-test",
+        ).exists()
+
+    def test_superuser_can_create_alert_for_another_users_service(self):
+        superuser = UserFactory(
+            is_staff=True,
+            is_superuser=True,
+        )
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+
+        client = self.get_authenticated_client(superuser)
+        response = client.post(
+            reverse("alerts-list"),
+            {
+                "service": another_service.id,
+                "alert_type": AlertType.ERROR,
+                "alert_key": "error:99999",
+                "severity": AlertSeverity.HIGH,
+                "status": AlertStatus.OPEN,
+                "message": "Authorized superuser alert",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert Alert.objects.filter(
+            service=another_service,
+            alert_key="error:99999",
+        ).exists()
+
+    def test_user_cannot_resolve_another_users_alert(self, user):
+        another_user = UserFactory()
+        another_service = ServiceFactory(created_by=another_user)
+        another_alert = AlertFactory(
+            service=another_service,
+            status=AlertStatus.OPEN,
+        )
+
+        client = self.get_authenticated_client(user)
+        url = reverse("alerts-resolve", kwargs={"pk": another_alert.id})
+
+        response = client.post(
+            url,
+            {
+                "status": AlertStatus.RESOLVED,
+                "resolution_note": "Unauthorized resolution attempt.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+        another_alert.refresh_from_db()
+        assert another_alert.status == AlertStatus.OPEN
+        assert another_alert.resolved_at is None
