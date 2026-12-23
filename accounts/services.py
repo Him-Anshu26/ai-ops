@@ -751,7 +751,7 @@ class GoogleLoginService :
         return id_info
         
     
-    # Find User Or Create New Local User
+    # Find User Or Create New Local User  
     def get_or_create_user(self, id_info: dict) -> User:
 
         email = (
@@ -767,25 +767,29 @@ class GoogleLoginService :
             .strip()
         )
 
-        # check existing local user
+        # Find existing user by verified email.
         user = User.objects.filter(
             email=email
         ).first()
 
-        # existing user login flow
         if user:
 
-            # blocked/inactive users cannot login
+            # Disabled accounts cannot log in.
             if not user.is_active:
                 raise ValueError("Account is disabled")
 
-            # update provider info if missing
-            if user.auth_provider != "google":
+            # An existing Google account must match
+            # its previously associated Google identity.
+            if user.auth_provider == "google":
+                if user.provider_id != google_sub:
+                    raise ValueError("Google account identity mismatch")
+
+            else:
+                # Preserve existing local-account linking behavior.
                 user.auth_provider = "google"
+                user.provider_id = google_sub
 
-            user.provider_id = google_sub
-
-            # Google accounts are verified identities
+            # Google has verified this email identity.
             if not user.is_verified:
                 user.is_verified = True
 
@@ -797,7 +801,7 @@ class GoogleLoginService :
                 ]
             )
 
-            # ensure social account exists
+            # Ensure the Google social-account mapping exists.
             SocialAccount.objects.get_or_create(
                 user=user,
                 provider="google",
@@ -806,8 +810,8 @@ class GoogleLoginService :
 
             return user
 
-        # create brand new OAuth user
-        user = User.objects.create(
+        # Create a new Google-only account.
+        user = User(
             email=email,
             first_name=first_name,
             is_verified=True,
@@ -815,7 +819,11 @@ class GoogleLoginService :
             provider_id=google_sub,
         )
 
-        # store provider mapping
+        # Google-only users must not have a usable local password.
+        user.set_unusable_password()
+        user.save()
+
+        # Store the Google provider mapping.
         SocialAccount.objects.create(
             user=user,
             provider="google",
@@ -823,6 +831,7 @@ class GoogleLoginService :
         )
 
         return user
+
     
 
     # Create User Session & generate JWT tokens for authenticated user
