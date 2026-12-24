@@ -258,3 +258,84 @@ def test_resolved_incident_is_not_reopened(alert):
     assert result.id == incident.id
     assert incident.status == IncidentStatus.RESOLVED
     assert incident.alerts.count() == 1
+
+
+@pytest.mark.django_db
+def test_new_alert_does_not_attach_to_resolved_incident(alert):
+    activity_at = timezone.now()
+
+    first_incident = correlate_alert(
+        alert_id=alert.id,
+        activity_at=activity_at,
+    )
+
+    first_incident.status = IncidentStatus.RESOLVED
+    first_incident.resolved_at = activity_at
+    first_incident.save(update_fields=["status", "resolved_at"])
+
+    second_alert = AlertFactory(
+        service=alert.service,
+        log=alert.log,
+    )
+
+    second_incident = correlate_alert(
+        alert_id=second_alert.id,
+        activity_at=activity_at + timedelta(minutes=2),
+    )
+
+    assert second_incident.id != first_incident.id
+    assert second_incident.status == IncidentStatus.OPEN
+    assert second_alert.__class__.objects.get(
+        pk=second_alert.pk
+    ).incident_id == second_incident.id
+
+
+@pytest.mark.django_db
+def test_reprocessing_same_event_is_idempotent(alert):
+    activity_at = timezone.now()
+
+    first_result = correlate_alert(
+        alert_id=alert.id,
+        activity_at=activity_at,
+    )
+
+    second_result = correlate_alert(
+        alert_id=alert.id,
+        activity_at=activity_at,
+    )
+
+    first_result.refresh_from_db()
+
+    assert first_result.id == second_result.id
+    assert first_result.__class__.objects.count() == 1
+    assert first_result.first_occurrence_at == activity_at
+    assert first_result.last_activity_at == activity_at
+
+
+
+@pytest.mark.django_db
+def test_rejects_non_datetime_activity_at(alert):
+    from django.core.exceptions import ValidationError
+
+    with pytest.raises(ValidationError, match="valid datetime"):
+        correlate_alert(
+            alert_id=alert.id,
+            activity_at="2026-12-24",
+        )
+
+
+@pytest.mark.django_db
+def test_rejects_naive_datetime_activity_at(alert):
+    from datetime import datetime
+
+    from django.core.exceptions import ValidationError
+
+    naive_datetime = datetime(2026, 12, 24, 12, 0, 0)
+
+    with pytest.raises(ValidationError, match="timezone-aware"):
+        correlate_alert(
+            alert_id=alert.id,
+            activity_at=naive_datetime,
+        )
+
+
