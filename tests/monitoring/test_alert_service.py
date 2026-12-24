@@ -22,6 +22,7 @@ from monitoring.services.alert_service import (
     _determine_error_severity,
     _get_matching_rules,
     _process_rule,
+    process_log_for_alerts,
 )
 
 from tests.monitoring.conftest import make_log
@@ -496,3 +497,76 @@ class TestCreateOrUpdateAlert:
         )
 
         assert alert is not None
+
+
+@pytest.mark.django_db
+class TestProcessLogForAlerts:
+
+    @patch("monitoring.services.alert_service._queue_notifications")
+    @patch("monitoring.services.alert_service.correlate_alert")
+    def test_matching_log_correlates_alert_before_notifications(
+        self,
+        mock_correlate,
+        mock_notifications,
+        service,
+    ):
+        log = make_log(
+            service,
+            status=LogStatus.ERROR,
+            status_code=500,
+        )
+
+        process_log_for_alerts(log)
+
+        alert = Alert.objects.get(service=service)
+
+        mock_correlate.assert_called_once_with(
+            alert_id=alert.id,
+            activity_at=log.created_at,
+        )
+
+        mock_notifications.assert_called_once()
+
+    @patch("monitoring.services.alert_service._queue_notifications")
+    @patch("monitoring.services.alert_service.correlate_alert")
+    def test_correlation_failure_does_not_stop_notifications(
+        self,
+        mock_correlate,
+        mock_notifications,
+        service,
+    ):
+        log = make_log(
+            service,
+            status=LogStatus.ERROR,
+            status_code=500,
+        )
+
+        mock_correlate.side_effect = RuntimeError(
+            "Correlation service unavailable"
+        )
+
+        process_log_for_alerts(log)
+
+        mock_correlate.assert_called_once()
+        mock_notifications.assert_called_once()
+
+    @patch("monitoring.services.alert_service._queue_notifications")
+    @patch("monitoring.services.alert_service.correlate_alert")
+    def test_log_without_matching_rules_does_not_correlate(
+        self,
+        mock_correlate,
+        mock_notifications,
+        service,
+    ):
+        log = make_log(
+            service,
+            status=LogStatus.SUCCESS,
+            status_code=200,
+            response_time_ms=100,
+        )
+
+        process_log_for_alerts(log)
+
+        mock_correlate.assert_not_called()
+        mock_notifications.assert_not_called()
+        assert Alert.objects.count() == 0
