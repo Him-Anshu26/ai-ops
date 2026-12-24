@@ -1,11 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
+from django.db import close_old_connections, connection
 from datetime import timedelta
 
 import pytest
 from django.utils import timezone
 
 from alerts.models import AlertSeverity, AlertStatus
-from incidents.models import IncidentSeverity, IncidentStatus
+from incidents.models import Incident, IncidentSeverity, IncidentStatus
 from incidents.services.correlation_service import correlate_alert
 from tests.factories.alert_factory import AlertFactory
 from tests.factories.log_factory import LogFactory
@@ -339,3 +342,66 @@ def test_rejects_naive_datetime_activity_at(alert):
         )
 
 
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_alerts_for_same_service_create_one_incident(alert):
+    if connection.vendor != "postgresql":
+        pytest.skip("This concurrency test requires PostgreSQL.")
+
+    second_alert = AlertFactory(
+        service=alert.service,
+        log=alert.log,
+    )
+
+    activity_at = timezone.now()
+    barrier = Barrier(2)
+
+    def process_alert(alert_id):
+        close_old_connections()
+
+        try:
+            # Each worker uses its own PostgreSQL connection.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                backend_pid = cursor.fetchone()[0]
+
+            # Start both correlation calls together.
+            barrier.wait(timeout=15)
+
+            incident = correlate_alert(
+                alert_id=alert_id,
+                activity_at=activity_at,
+            )
+
+            return incident.id, backend_pid
+
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_future = executor.submit(process_alert, alert.id)
+        second_future = executor.submit(process_alert, second_alert.id)
+
+        first_incident_id, first_backend_pid = first_future.result(
+            timeout=30
+        )
+        second_incident_id, second_backend_pid = second_future.result(
+            timeout=30
+        )
+
+    # Confirm the workers used independent PostgreSQL connections.
+    assert first_backend_pid != second_backend_pid
+
+    # Both alerts must belong to the same incident.
+    assert first_incident_id == second_incident_id
+
+    # Only one incident should exist for this service.
+    assert Incident.objects.filter(
+        service=alert.service
+    ).count() == 1
+
+    alert.refresh_from_db()
+    second_alert.refresh_from_db()
+
+    assert alert.incident_id == second_alert.incident_id
+    assert alert.incident_id == first_incident_id
