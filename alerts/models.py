@@ -41,6 +41,14 @@ class Alert(models.Model):
         related_name='alerts',
     )
 
+    incident = models.ForeignKey(
+        'incidents.Incident',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='alerts',
+    )
+
 
     alert_type = models.CharField(max_length=12, choices=AlertType.choices)
 
