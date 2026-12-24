@@ -10,6 +10,7 @@ from django.utils import timezone
 from alerts.models import Alert, AlertType, AlertSeverity, AlertStatus
 from monitoring.tasks import process_log_for_alerts_task
 from tests.factories import LogFactory, AlertFactory
+from incidents.models import Incident, IncidentSeverity, IncidentStatus
 
 
 @pytest.mark.django_db
@@ -40,6 +41,17 @@ class TestLogToAlertWorkflow:
         assert alert.trigger_count == 1
         assert alert.status == AlertStatus.OPEN
         assert alert.log == log
+
+        # 5. Verify Incident Correlation
+        assert Incident.objects.filter(service=service).count() == 1
+
+        incident = Incident.objects.get(service=service)
+
+        assert alert.incident == incident
+        assert incident.status == IncidentStatus.OPEN
+        assert incident.severity == IncidentSeverity.CRITICAL
+        assert incident.first_occurrence_at == log.created_at
+        assert incident.last_activity_at == log.created_at
 
         # 4. Verify Notification Handoff (unwrap transaction.on_commit)
         assert mock_on_commit.called
@@ -76,6 +88,68 @@ class TestLogToAlertWorkflow:
         assert mock_on_commit.called
         mock_on_commit.call_args[0][0]()
         assert mock_dispatch.called
+
+
+    @patch("monitoring.services.alert_service.dispatch_alert_notifications_task.delay")
+    @patch("monitoring.services.alert_service.transaction.on_commit")
+    def test_related_alerts_are_correlated_to_same_incident(
+        self,
+        mock_on_commit,
+        mock_dispatch,
+        service,
+    ):
+        """
+        Verify that different alerts from the same service within the
+        correlation window are linked to one Incident.
+        """
+        # 1. Generate an error log (Critical severity).
+        error_log = LogFactory(
+            service=service,
+            status_code=503,
+            status="error",
+        )
+
+        process_log_for_alerts_task(error_log.id)
+
+        # 2. Generate a high-latency log for the same service.
+        latency_log = LogFactory(
+            service=service,
+            status_code=200,
+            status="success",
+            response_time_ms=6000,
+        )
+
+        process_log_for_alerts_task(latency_log.id)
+
+        # 3. Verify two separate alerts were created.
+        alerts = Alert.objects.filter(service=service)
+
+        assert alerts.count() == 2
+
+        error_alert = alerts.get(alert_type=AlertType.ERROR)
+        latency_alert = alerts.get(alert_type=AlertType.HIGH_LATENCY)
+
+        # 4. Verify both alerts share the same Incident.
+        assert error_alert.incident is not None
+        assert latency_alert.incident_id == error_alert.incident_id
+
+        assert Incident.objects.filter(service=service).count() == 1
+
+        incident = error_alert.incident
+
+        # 5. Verify severity never decreases.
+        assert incident.severity == IncidentSeverity.CRITICAL
+        assert incident.status == IncidentStatus.OPEN
+
+        # 6. Verify activity timestamps reflect both logs.
+        assert incident.first_occurrence_at == min(
+            error_log.created_at,
+            latency_log.created_at,
+        )
+        assert incident.last_activity_at == max(
+            error_log.created_at,
+            latency_log.created_at,
+        )
 
     @patch("monitoring.services.alert_service.dispatch_alert_notifications_task.delay")
     @patch("monitoring.services.alert_service.transaction.on_commit")
