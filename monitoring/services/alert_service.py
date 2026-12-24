@@ -3,6 +3,8 @@ from django.utils import timezone
 from django.db import transaction, IntegrityError
 from django.db.models import F
 
+from incidents.services.correlation_service import correlate_alert
+
 
 from alerts.models import Alert, AlertType, AlertStatus, AlertSeverity
 from monitoring.models import Log, LogStatus
@@ -88,6 +90,25 @@ def process_log_for_alerts(log: Log):
         alert = _process_rule(log, rule)
 
         if alert:
+            try:
+                incident = correlate_alert(
+                    alert_id=alert.id,
+                    activity_at=log.created_at,
+                )
+
+                if incident:
+                    logger.info(
+                        "Correlated alert %s with incident %s",
+                        alert.id,
+                        incident.id,
+                    )
+
+            except Exception:
+                logger.exception(
+                    "Incident correlation failed for alert %s",
+                    alert.id,
+                )
+
             _queue_notifications(alert)
 
 
