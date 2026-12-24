@@ -45,6 +45,7 @@ class TestFactories:
         assert alert.pk is not None
         assert alert.service is not None
         assert alert.log is not None
+        assert alert.log.service_id == alert.service_id
 
         assert alert.message
         assert alert.alert_key

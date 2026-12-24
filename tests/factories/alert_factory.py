@@ -20,7 +20,10 @@ class AlertFactory(DjangoModelFactory):
 
     service = factory.SubFactory(ServiceFactory)
 
-    log = factory.SubFactory(LogFactory)
+    log = factory.SubFactory(
+        LogFactory,
+        service=factory.SelfAttribute("..service"),
+    )
 
     alert_type = AlertType.ERROR
 
