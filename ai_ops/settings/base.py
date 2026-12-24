@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'monitoring.apps.MonitoringConfig',
     'alerts.apps.AlertsConfig',
     'accounts.apps.AccountsConfig',
+    'incidents.apps.IncidentsConfig',
     'rest_framework',
     'rest_framework_simplejwt',
     'django.contrib.sites',
